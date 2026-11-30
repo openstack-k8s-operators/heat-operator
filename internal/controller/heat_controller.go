@@ -36,6 +36,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -61,6 +62,7 @@ import (
 	mariadbv1 "github.com/openstack-k8s-operators/mariadb-operator/api/v1beta1"
 
 	topologyv1 "github.com/openstack-k8s-operators/infra-operator/apis/topology/v1beta1"
+	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -1017,8 +1019,33 @@ func (r *HeatReconciler) reconcileNormal(ctx context.Context, instance *heatv1be
 		return ctrl.Result{}, fmt.Errorf("failed to compute expected input hash: %w", err)
 	}
 
+	authEncryptionKey, err := validateAuthEncryptionKey(instance, ospSecret)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	authEncryptionKeyHash, err := util.ObjectHash(authEncryptionKey)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
+	if instance.Status.Hash[heatv1beta1.AuthEncryptionKeyHash] != authEncryptionKeyHash {
+		ctrlResult, err = r.reconcileAuthEncryptionKeyRotation(
+			ctx,
+			instance,
+			helper,
+			serviceLabels,
+			memcached,
+			transportURL.Status.SecretName,
+			expectedInputHash,
+			authEncryptionKeyHash,
+		)
+		if err != nil || (ctrlResult != ctrl.Result{}) {
+			return ctrlResult, err
+		}
+	}
+
 	// deploy heat-engine
-	heatEngine, engineOp, err := r.engineDeploymentCreateOrUpdate(ctx, instance, memcached, transportURL.Status.SecretName, expectedInputHash)
+	heatEngine, engineOp, err := r.engineDeploymentCreateOrUpdate(ctx, instance, memcached, transportURL.Status.SecretName, expectedInputHash, false)
 	if err != nil {
 		instance.Status.Conditions.Set(condition.FalseCondition(
 			heatv1beta1.HeatEngineReadyCondition,
@@ -1282,6 +1309,98 @@ func (r *HeatReconciler) reconcileUpdate(ctx context.Context) (ctrl.Result, erro
 	return ctrl.Result{}, nil
 }
 
+func (r *HeatReconciler) reconcileAuthEncryptionKeyRotation(
+	ctx context.Context,
+	instance *heatv1beta1.Heat,
+	h *helper.Helper,
+	serviceLabels map[string]string,
+	memcached *memcachedv1.Memcached,
+	transportURLSecretName string,
+	expectedInputHash string,
+	authEncryptionKeyHash string,
+) (ctrl.Result, error) {
+	Log := r.GetLogger(ctx)
+	Log.Info("Reconciling Heat auth encryption key rotation")
+
+	heatEngine, _, err := r.engineDeploymentCreateOrUpdate(
+		ctx,
+		instance,
+		memcached,
+		transportURLSecretName,
+		expectedInputHash,
+		true,
+	)
+	if err != nil {
+		instance.Status.Conditions.Set(condition.FalseCondition(
+			heatv1beta1.HeatEngineReadyCondition,
+			condition.ErrorReason,
+			condition.SeverityWarning,
+			"%s", err.Error()))
+		return ctrl.Result{}, err
+	}
+
+	if heatEngine.Generation != heatEngine.Status.ObservedGeneration || heatEngine.Status.ReadyCount != 0 {
+		instance.Status.HeatEngineReadyCount = heatEngine.Status.ReadyCount
+		instance.Status.Conditions.Set(condition.FalseCondition(
+			heatv1beta1.HeatEngineReadyCondition,
+			condition.RequestedReason,
+			condition.SeverityInfo,
+			"HeatEngine is being scaled down for auth encryption key rotation"))
+		return ctrl.Result{RequeueAfter: time.Second * 10}, nil
+	}
+
+	engineDeployment := &appsv1.Deployment{}
+	err = r.Get(ctx, types.NamespacedName{
+		Name:      fmt.Sprintf("%s-%s", heat.ServiceName, heat.EngineComponent),
+		Namespace: instance.Namespace,
+	}, engineDeployment)
+	if err != nil && !k8s_errors.IsNotFound(err) {
+		return ctrl.Result{}, err
+	}
+	if err == nil && engineDeployment.Status.Replicas != 0 {
+		instance.Status.Conditions.Set(condition.FalseCondition(
+			heatv1beta1.HeatEngineReadyCondition,
+			condition.RequestedReason,
+			condition.SeverityInfo,
+			"HeatEngine pods are terminating for auth encryption key rotation"))
+		return ctrl.Result{RequeueAfter: time.Second * 10}, nil
+	}
+
+	jobDef := heat.AuthEncryptionKeyRotationJob(instance, serviceLabels, authEncryptionKeyHash)
+	rotationJob := job.NewJob(
+		jobDef,
+		heatv1beta1.AuthEncryptionKeyRotationHash,
+		instance.Spec.PreserveJobs,
+		time.Second*10,
+		instance.Status.Hash[heatv1beta1.AuthEncryptionKeyRotationHash],
+	)
+	ctrlResult, err := rotationJob.DoJob(ctx, h)
+	if ctrlResult != (ctrl.Result{}) {
+		instance.Status.Conditions.Set(condition.FalseCondition(
+			heatv1beta1.HeatEngineReadyCondition,
+			condition.RequestedReason,
+			condition.SeverityInfo,
+			"Auth encryption key rotation job is running"))
+		return ctrlResult, nil
+	}
+	if err != nil {
+		instance.Status.Conditions.Set(condition.FalseCondition(
+			heatv1beta1.HeatEngineReadyCondition,
+			condition.ErrorReason,
+			condition.SeverityWarning,
+			"Auth encryption key rotation failed: %s", err.Error()))
+		return ctrl.Result{}, err
+	}
+
+	if rotationJob.HasChanged() {
+		instance.Status.Hash[heatv1beta1.AuthEncryptionKeyRotationHash] = rotationJob.GetHash()
+	}
+	instance.Status.Hash[heatv1beta1.AuthEncryptionKeyHash] = authEncryptionKeyHash
+	Log.Info("Auth encryption key rotation completed")
+
+	return ctrl.Result{}, nil
+}
+
 func (r *HeatReconciler) apiDeploymentCreateOrUpdate(
 	ctx context.Context,
 	instance *heatv1beta1.Heat,
@@ -1390,6 +1509,7 @@ func (r *HeatReconciler) engineDeploymentCreateOrUpdate(
 	memcached *memcachedv1.Memcached,
 	transportURLSecret string,
 	expectedInputHash string,
+	scaleDown bool,
 ) (*heatv1beta1.HeatEngine, controllerutil.OperationResult, error) {
 	heatEngineSpec := heatv1beta1.HeatEngineSpec{
 		HeatTemplate:       instance.Spec.HeatTemplate,
@@ -1398,6 +1518,10 @@ func (r *HeatReconciler) engineDeploymentCreateOrUpdate(
 		TransportURLSecret: transportURLSecret,
 		ServiceAccount:     instance.RbacResourceName(),
 		TLS:                instance.Spec.HeatAPI.TLS.Ca,
+	}
+
+	if scaleDown {
+		heatEngineSpec.Replicas = ptr.To(int32(0))
 	}
 
 	if heatEngineSpec.NodeSelector == nil {
@@ -1508,6 +1632,16 @@ func (r *HeatReconciler) generateServiceSecrets(
 		return err
 	}
 
+	authEncryptionKeyHash, err := util.ObjectHash(authEncryptionKey)
+	if err != nil {
+		return err
+	}
+
+	authEncryptionOldKeys, err := getAuthEncryptionOldKeys(ctx, h, instance, authEncryptionKey, authEncryptionKeyHash)
+	if err != nil {
+		return err
+	}
+
 	transportURLSecret, _, err := oko_secret.GetSecret(ctx, h, transportURLSecretName, instance.Namespace)
 	if err != nil {
 		return err
@@ -1528,7 +1662,7 @@ func (r *HeatReconciler) generateServiceSecrets(
 	databaseAccount := db.GetAccount()
 	dbSecret := db.GetSecret()
 
-	templateParameters := initTemplateParameters(instance, authURL, password, domainAdminPassword, authEncryptionKey, transportURL, notificationsTransportURL, mc, databaseAccount, dbSecret, quorumQueues)
+	templateParameters := initTemplateParameters(instance, authURL, password, domainAdminPassword, authEncryptionKey, authEncryptionOldKeys, transportURL, notificationsTransportURL, mc, databaseAccount, dbSecret, quorumQueues)
 
 	// Render vhost configuration for API and CFN
 	httpdAPIVhostConfig := map[string]any{}
@@ -1915,6 +2049,7 @@ func initTemplateParameters(
 	password string,
 	domainAdminPassword string,
 	authEncryptionKey string,
+	authEncryptionOldKeys []string,
 	transportURL string,
 	notificationsTransportURL string,
 	mc *memcachedv1.Memcached,
@@ -1938,6 +2073,7 @@ func initTemplateParameters(
 		"StackDomainName":          heat.StackDomainName,
 		"StackDomainAdminPassword": domainAdminPassword,
 		"AuthEncryptionKey":        authEncryptionKey,
+		"AuthEncryptionOldKeys":    strings.Join(authEncryptionOldKeys, ","),
 		"TransportURL":             transportURL,
 		"MemcachedServers":         mc.GetMemcachedServerListString(),
 		"MemcachedServersWithInet": mc.GetMemcachedServerListWithInetString(),
@@ -1997,6 +2133,96 @@ func validateAuthEncryptionKey(instance *heatv1beta1.Heat, ospSecret *corev1.Sec
 
 	return heatAuthEncKey, nil
 
+}
+
+func getAuthEncryptionOldKeys(
+	ctx context.Context,
+	h *helper.Helper,
+	instance *heatv1beta1.Heat,
+	authEncryptionKey string,
+	authEncryptionKeyHash string,
+) ([]string, error) {
+	configSecret := &corev1.Secret{}
+	err := h.GetClient().Get(
+		ctx,
+		types.NamespacedName{
+			Name:      fmt.Sprintf("%s-config-data", instance.Name),
+			Namespace: instance.Namespace,
+		},
+		configSecret,
+	)
+	if err != nil && !k8s_errors.IsNotFound(err) {
+		return nil, err
+	}
+	deployedKey, deployedOldKeys := parseAuthEncryptionKeys(string(configSecret.Data[heat.DefaultsConfigFileName]))
+
+	if instance.Status.Hash == nil {
+		instance.Status.Hash = map[string]string{}
+	}
+	if instance.Status.Hash[heatv1beta1.AuthEncryptionKeyHash] == "" {
+		// Adopt the key already in the deployed config, so an existing
+		// install is not rotated just because the status hash is missing.
+		lastRotatedHash := authEncryptionKeyHash
+		if deployedKey != "" {
+			if lastRotatedHash, err = util.ObjectHash(deployedKey); err != nil {
+				return nil, err
+			}
+		}
+		instance.Status.Hash[heatv1beta1.AuthEncryptionKeyHash] = lastRotatedHash
+	}
+
+	return mergeAuthEncryptionOldKeys(deployedKey, deployedOldKeys, authEncryptionKey), nil
+}
+
+func parseAuthEncryptionKeys(config string) (string, []string) {
+	var primaryKey string
+	var oldKeys []string
+
+	for _, line := range strings.Split(config, "\n") {
+		parts := strings.SplitN(line, "=", 2)
+		if len(parts) != 2 {
+			continue
+		}
+
+		switch strings.TrimSpace(parts[0]) {
+		case "auth_encryption_key":
+			primaryKey = parts[1]
+		case "auth_encryption_old_keys":
+			for _, oldKey := range strings.Split(parts[1], ",") {
+				if oldKey != "" {
+					oldKeys = append(oldKeys, oldKey)
+				}
+			}
+		}
+	}
+
+	return primaryKey, oldKeys
+}
+
+// mergeAuthEncryptionOldKeys returns the previous primary key and any earlier
+// old keys, so data encrypted before or during a rotation stays readable.
+// The list grows by one key per rotation; keys are never dropped.
+func mergeAuthEncryptionOldKeys(deployedKey string, deployedOldKeys []string, currentKey string) []string {
+	oldKeys := make([]string, 0, len(deployedOldKeys)+1)
+	seen := map[string]struct{}{}
+
+	add := func(key string) {
+		if key == "" || key == currentKey {
+			return
+		}
+		if _, exists := seen[key]; exists {
+			return
+		}
+		seen[key] = struct{}{}
+		oldKeys = append(oldKeys, key)
+	}
+
+	add(deployedKey)
+	for _, key := range deployedOldKeys {
+		add(key)
+	}
+
+	return oldKeys
 }
 
 // ensureDBPurgeJob - Create the CronJob to purge soft-deleted DB records
