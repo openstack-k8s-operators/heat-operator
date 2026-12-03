@@ -26,8 +26,6 @@
 - job:
     name: heat-operator-tempest-multinode
     parent: s2i-test-base
-    # Retain the original Heat job's CRC capacity for the full Tempest suite.
-    nodeset: centos-10-medium-2x-centos-10-crc-cloud-ocp-4-22-1-3xl
     description: |
       Run Heat Tempest tests with published Quay master-latest service images.
       When the buildset includes an s2i-openstack-containers dependency, use
