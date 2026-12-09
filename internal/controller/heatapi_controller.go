@@ -558,6 +558,10 @@ func (r *HeatAPIReconciler) reconcileInit(
 		if c != nil {
 			instance.Status.Conditions.Set(c)
 		}
+		if !instance.Status.Conditions.IsTrue(condition.KeystoneServiceReadyCondition) {
+			Log.Info("Waiting for the KeystoneService to become Ready")
+			return ctrl.Result{RequeueAfter: time.Second * 10}, nil
+		}
 
 		//
 		// register endpoints
