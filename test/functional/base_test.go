@@ -189,7 +189,27 @@ func simulateHeatSubCRReady(g Gomega, name types.NamespacedName) {
 	g.Expect(k8sClient.Status().Update(ctx, heatEngine)).To(Succeed())
 }
 
+func simulateHeatKeystoneReady(name types.NamespacedName) {
+	keystone.SimulateKeystoneServiceReady(types.NamespacedName{
+		Namespace: name.Namespace,
+		Name:      heat.ServiceName,
+	})
+	keystone.SimulateKeystoneEndpointReady(types.NamespacedName{
+		Namespace: name.Namespace,
+		Name:      heat.ServiceName,
+	})
+	keystone.SimulateKeystoneServiceReady(types.NamespacedName{
+		Namespace: name.Namespace,
+		Name:      heat.CfnServiceName,
+	})
+	keystone.SimulateKeystoneEndpointReady(types.NamespacedName{
+		Namespace: name.Namespace,
+		Name:      heat.CfnServiceName,
+	})
+}
+
 func simulateHeatSubServicesReady(name types.NamespacedName) {
+	simulateHeatKeystoneReady(name)
 	Eventually(func(g Gomega) {
 		for _, depName := range []string{"heat-api", "heat-cfnapi", "heat-engine"} {
 			deployment := &appsv1.Deployment{}
@@ -214,22 +234,6 @@ func simulateHeatSubServicesReady(name types.NamespacedName) {
 	Eventually(func(g Gomega) {
 		simulateHeatSubCRReady(g, name)
 	}, timeout, interval).Should(Succeed())
-	keystone.SimulateKeystoneServiceReady(types.NamespacedName{
-		Namespace: name.Namespace,
-		Name:      heat.ServiceName,
-	})
-	keystone.SimulateKeystoneEndpointReady(types.NamespacedName{
-		Namespace: name.Namespace,
-		Name:      heat.ServiceName,
-	})
-	keystone.SimulateKeystoneServiceReady(types.NamespacedName{
-		Namespace: name.Namespace,
-		Name:      heat.CfnServiceName,
-	})
-	keystone.SimulateKeystoneEndpointReady(types.NamespacedName{
-		Namespace: name.Namespace,
-		Name:      heat.CfnServiceName,
-	})
 }
 
 func GetTransportURL(name types.NamespacedName) *rabbitmqv1.TransportURL {

@@ -1686,6 +1686,7 @@ var _ = Describe("Heat controller", func() {
 			mariadb.SimulateMariaDBAccountCompleted(heatDatabase)
 			mariadb.SimulateMariaDBDatabaseCompleted(types.NamespacedName{Namespace: namespace, Name: heat.DatabaseCRName})
 			th.SimulateJobSuccess(heatDbSyncName)
+			simulateHeatKeystoneReady(heatName)
 		})
 
 		It("should wrap all service commands with dumb-init", func() {
