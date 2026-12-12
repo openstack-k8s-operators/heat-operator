@@ -11,14 +11,14 @@ require (
 	github.com/onsi/ginkgo/v2 v2.35.0
 	github.com/onsi/gomega v1.44.0
 	github.com/openstack-k8s-operators/heat-operator/api v0.3.1-0.20240214134649-6643d1b09d49
-	github.com/openstack-k8s-operators/infra-operator/apis v0.6.1-0.20261203151454-17902496ab99
-	github.com/openstack-k8s-operators/keystone-operator/api v0.6.1-0.20261128071349-6a444f3c3061
-	github.com/openstack-k8s-operators/lib-common/modules/common v0.6.1-0.20261203114703-7b12a9a8e5bf
-	github.com/openstack-k8s-operators/lib-common/modules/openstack v0.6.1-0.20261203114703-7b12a9a8e5bf
-	github.com/openstack-k8s-operators/lib-common/modules/storage v0.6.1-0.20261203114703-7b12a9a8e5bf
-	github.com/openstack-k8s-operators/lib-common/modules/test v0.6.1-0.20261203114703-7b12a9a8e5bf
-	github.com/openstack-k8s-operators/lib-common/modules/users v0.0.0-20261203114703-7b12a9a8e5bf
-	github.com/openstack-k8s-operators/mariadb-operator/api v0.6.1-0.20261130184630-dddb2479f49c
+	github.com/openstack-k8s-operators/infra-operator/apis v0.6.1-0.20261211134856-d33697753c5c
+	github.com/openstack-k8s-operators/keystone-operator/api v0.6.1-0.20261205185406-e437366cc7d0
+	github.com/openstack-k8s-operators/lib-common/modules/common v0.6.1-0.20261210075741-fca0758a014d
+	github.com/openstack-k8s-operators/lib-common/modules/openstack v0.6.1-0.20261210075741-fca0758a014d
+	github.com/openstack-k8s-operators/lib-common/modules/storage v0.6.1-0.20261210075741-fca0758a014d
+	github.com/openstack-k8s-operators/lib-common/modules/test v0.6.1-0.20261210075741-fca0758a014d
+	github.com/openstack-k8s-operators/lib-common/modules/users v0.0.0-20261210075741-fca0758a014d
+	github.com/openstack-k8s-operators/mariadb-operator/api v0.6.1-0.20261210132704-81961e6d813e
 	gopkg.in/ini.v1 v1.68.0
 	k8s.io/api v0.33.13
 	k8s.io/apimachinery v0.33.13
