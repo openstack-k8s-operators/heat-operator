@@ -136,6 +136,21 @@ MTIzNDU2Nzg=
 ```
 These are user defined, and should be present prior to the deployment of the Heat service.
 
+### Rotating the auth encryption key
+
+To rotate `HeatAuthEncryptionKey`, update its value in the Secret referenced by
+`spec.secret` (usually `osp-secret`) with a new key of at least 32 characters.
+The operator keeps the previous key in `[DEFAULT] auth_encryption_old_keys`,
+scales heat-engine down, runs `heat-manage rotate_auth_encryption_key`, and then
+starts heat-engine again. The previous key stays in the rendered config after the
+rotation completes, so data written just before the API pods restart stays
+readable.
+
+Once the rotation job has completed and heat-engine is running again, you can
+drop the previous key by deleting the `auth_encryption_old_keys` line from the
+`<heat>-config-data` secret. Deleting it while a rotation is still pending has
+no effect: the operator adds the deployed key back until the rotation finishes.
+
 ### Undeploy controller
 
 To undeploy the operator, simply set the `enabled` value to false from within the `OpenStackControlPlane` resource.

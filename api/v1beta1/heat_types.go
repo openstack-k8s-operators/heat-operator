@@ -32,6 +32,13 @@ const (
 	// DeploymentHash hash used to detect changes
 	DeploymentHash = "deployment"
 
+	// AuthEncryptionKeyHash stores the hash of the auth encryption key that
+	// was last successfully rotated into the database.
+	AuthEncryptionKeyHash = "auth-encryption-key"
+
+	// AuthEncryptionKeyRotationHash hash of the auth encryption key rotation job
+	AuthEncryptionKeyRotationHash = "auth-encryption-key-rotation"
+
 	// HeatAPIContainerImage - default fall-back container image for HeatAPI if associated env var not provided
 	HeatAPIContainerImage = "quay.io/openstack-s2i-containers/openstack-heat-api:master-latest"
 	// HeatEngineContainerImage - default fall-back container image for HeatEngine if associated env var not provided

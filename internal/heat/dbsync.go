@@ -16,6 +16,8 @@ limitations under the License.
 package heat
 
 import (
+	"fmt"
+
 	heatv1beta1 "github.com/openstack-k8s-operators/heat-operator/api/v1beta1"
 
 	"github.com/openstack-k8s-operators/lib-common/modules/common/pod"
@@ -27,9 +29,11 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-// DBSyncCommand
 const (
+	// DBSyncCommand re-applies the Heat database schema
 	DBSyncCommand = "/usr/bin/heat-manage --config-dir /etc/heat/heat.conf.d db_sync"
+	// RotateAuthEncryptionKeyCommand re-encrypts data with the current auth encryption key
+	RotateAuthEncryptionKeyCommand = "/usr/bin/heat-manage --config-dir /etc/heat/heat.conf.d rotate_auth_encryption_key"
 )
 
 // DBSyncJob function
@@ -37,8 +41,32 @@ func DBSyncJob(
 	instance *heatv1beta1.Heat,
 	labels map[string]string,
 ) *batchv1.Job {
+	return manageJob(instance, labels, ServiceName+"-db-sync", DBSyncCommand)
+}
 
-	args := []string{"-c", DBSyncCommand}
+// AuthEncryptionKeyRotationJob re-encrypts Heat database data with the current
+// auth encryption key. The key hash in the name keeps a new rotation from
+// reusing a previous, already completed Job.
+func AuthEncryptionKeyRotationJob(
+	instance *heatv1beta1.Heat,
+	labels map[string]string,
+	keyHash string,
+) *batchv1.Job {
+	shortHash := keyHash
+	if len(shortHash) > 12 {
+		shortHash = shortHash[:12]
+	}
+	name := fmt.Sprintf("%s-auth-encryption-key-rotation-%s", ServiceName, shortHash)
+	return manageJob(instance, labels, name, RotateAuthEncryptionKeyCommand)
+}
+
+func manageJob(
+	instance *heatv1beta1.Heat,
+	labels map[string]string,
+	name string,
+	command string,
+) *batchv1.Job {
+	args := []string{"-c", command}
 
 	volumes := GetVolumes(ServiceName, instance.Name,
 		instance.Spec.ExtraMounts, DbsyncPropagation)
@@ -55,7 +83,7 @@ func DBSyncJob(
 
 	job := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      ServiceName + "-db-sync",
+			Name:      name,
 			Namespace: instance.Namespace,
 			Labels:    labels,
 		},
@@ -68,7 +96,7 @@ func DBSyncJob(
 					SecurityContext:              pod.RestrictivePodSecurityContext(users.HeatUID, users.HeatGID),
 					Containers: []corev1.Container{
 						{
-							Name: ServiceName + "-db-sync",
+							Name: name,
 							Command: []string{
 								"/bin/bash",
 							},
