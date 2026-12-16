@@ -20,12 +20,9 @@ package v1beta1
 import (
 	"context"
 	"errors"
-	"fmt"
 
-	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
-	"sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	heatv1beta1 "github.com/openstack-k8s-operators/heat-operator/api/v1beta1"
@@ -42,7 +39,7 @@ var heatlog = logf.Log.WithName("heat-resource")
 
 // SetupHeatWebhookWithManager registers the webhook for Heat in the manager.
 func SetupHeatWebhookWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewWebhookManagedBy(mgr).For(&heatv1beta1.Heat{}).
+	return ctrl.NewWebhookManagedBy(mgr, &heatv1beta1.Heat{}).
 		WithValidator(&HeatCustomValidator{}).
 		WithDefaulter(&HeatCustomDefaulter{}).
 		Complete()
@@ -59,15 +56,10 @@ type HeatCustomDefaulter struct {
 	// TODO(user): Add more fields as needed for defaulting
 }
 
-var _ webhook.CustomDefaulter = &HeatCustomDefaulter{}
+var _ admission.Defaulter[*heatv1beta1.Heat] = &HeatCustomDefaulter{}
 
 // Default implements webhook.CustomDefaulter so a webhook will be registered for the Kind Heat.
-func (d *HeatCustomDefaulter) Default(_ context.Context, obj runtime.Object) error {
-	heat, ok := obj.(*heatv1beta1.Heat)
-
-	if !ok {
-		return fmt.Errorf("expected an Heat object but got %T: %w", obj, ErrInvalidObjectType)
-	}
+func (d *HeatCustomDefaulter) Default(_ context.Context, heat *heatv1beta1.Heat) error {
 	heatlog.Info("Defaulting for Heat", "name", heat.GetName())
 
 	// Call the Default method on the Heat type
@@ -90,14 +82,10 @@ type HeatCustomValidator struct {
 	// TODO(user): Add more fields as needed for validation
 }
 
-var _ webhook.CustomValidator = &HeatCustomValidator{}
+var _ admission.Validator[*heatv1beta1.Heat] = &HeatCustomValidator{}
 
 // ValidateCreate implements webhook.CustomValidator so a webhook will be registered for the type Heat.
-func (v *HeatCustomValidator) ValidateCreate(_ context.Context, obj runtime.Object) (admission.Warnings, error) {
-	heat, ok := obj.(*heatv1beta1.Heat)
-	if !ok {
-		return nil, fmt.Errorf("expected a Heat object but got %T: %w", obj, ErrInvalidObjectType)
-	}
+func (v *HeatCustomValidator) ValidateCreate(_ context.Context, heat *heatv1beta1.Heat) (admission.Warnings, error) {
 	heatlog.Info("Validation for Heat upon creation", "name", heat.GetName())
 
 	// Call the ValidateCreate method on the Heat type
@@ -105,11 +93,7 @@ func (v *HeatCustomValidator) ValidateCreate(_ context.Context, obj runtime.Obje
 }
 
 // ValidateUpdate implements webhook.CustomValidator so a webhook will be registered for the type Heat.
-func (v *HeatCustomValidator) ValidateUpdate(_ context.Context, oldObj, newObj runtime.Object) (admission.Warnings, error) {
-	heat, ok := newObj.(*heatv1beta1.Heat)
-	if !ok {
-		return nil, fmt.Errorf("expected a Heat object for the newObj but got %T: %w", newObj, ErrInvalidObjectType)
-	}
+func (v *HeatCustomValidator) ValidateUpdate(_ context.Context, oldObj, heat *heatv1beta1.Heat) (admission.Warnings, error) {
 	heatlog.Info("Validation for Heat upon update", "name", heat.GetName())
 
 	// Call the ValidateUpdate method on the Heat type
@@ -117,11 +101,7 @@ func (v *HeatCustomValidator) ValidateUpdate(_ context.Context, oldObj, newObj r
 }
 
 // ValidateDelete implements webhook.CustomValidator so a webhook will be registered for the type Heat.
-func (v *HeatCustomValidator) ValidateDelete(_ context.Context, obj runtime.Object) (admission.Warnings, error) {
-	heat, ok := obj.(*heatv1beta1.Heat)
-	if !ok {
-		return nil, fmt.Errorf("expected a Heat object but got %T: %w", obj, ErrInvalidObjectType)
-	}
+func (v *HeatCustomValidator) ValidateDelete(_ context.Context, heat *heatv1beta1.Heat) (admission.Warnings, error) {
 	heatlog.Info("Validation for Heat upon deletion", "name", heat.GetName())
 
 	// Call the ValidateDelete method on the Heat type
