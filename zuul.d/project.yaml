@@ -3,8 +3,9 @@
     name: openstack-k8s-operators/heat-operator
     github-check:
       jobs:
-        - openstack-k8s-operators-content-provider:
+        - openstack-s2i-content-provider:
             vars:
-              cifmw_install_yamls_sdk_version: v1.41.1
+              s2i_ci_images:
+                - heat/heat-api
+                - heat/heat-engine
         - heat-operator-tempest-multinode
-        - heat-s2i-content-provider
